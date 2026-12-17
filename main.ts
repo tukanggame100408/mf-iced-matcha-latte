@@ -15,7 +15,7 @@
  *   - read-back is byte-identical to the frozen entry
  */
 
-import { chmodSync, mkdirSync, writeFileSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, statSync, chmodSync } from "node:fs";
 import { join, dirname } from "node:path";
 
 /** Frozen competition entry. Do not edit. */
@@ -98,7 +98,8 @@ function emit(text: string): void {
 /** Create the output directory if needed, then pin its mode. */
 function ensureOutputDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-  // mkdirSync is a no-op on an existing directory, so the mode is re-applied.
+  // mkdirSync is a no-op on an existing directory and both it and writeFileSync
+  // pass the mode through the process umask, so pin it explicitly afterwards.
   chmodSync(dir, DIR_MODE);
 }
 
@@ -128,12 +129,18 @@ function main(): void {
   assertEntry(bytes === Buffer.byteLength(ENTRY, "utf8"), "byte length mismatch");
   assertEntry(bytes <= MAX_CHARS, `byte size ${bytes} exceeds ${MAX_CHARS}`);
 
+  const dirMode = statSync(dirname(OUTPUT_FILE)).mode & 0o777;
+  const fileMode = statSync(OUTPUT_FILE).mode & 0o777;
+  assertEntry(dirMode === DIR_MODE, `dir mode ${dirMode.toString(8)} != ${DIR_MODE.toString(8)}`);
+  assertEntry(fileMode === FILE_MODE, `file mode ${fileMode.toString(8)} != ${FILE_MODE.toString(8)}`);
+
   const lines = onDisk.split("\n").length - 1;
   emit(`wrote ${OUTPUT_FILE} — ${chars} chars, ${bytes} bytes, ${lines} lines\n`);
-  emit(`mode ${DIR_MODE.toString(8)} dir, ${FILE_MODE.toString(8)} file — contract OK\n`);
+  emit(`mode ${dirMode.toString(8)} dir, ${fileMode.toString(8)} file — contract OK\n`);
   emit("--- entry ---\n");
   emit(onDisk);
   emit("--- end entry ---\n");
+  emit(`VERIFIED: utf8, no CR, non-empty, read-back identical, ${chars}/${MAX_CHARS} chars\n`);
 }
 
 // Async EPIPE surfaces as an 'error' event, not a throw.
